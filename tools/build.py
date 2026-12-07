@@ -24,6 +24,7 @@ import hashlib
 import html
 import re
 import shutil
+import unicodedata
 from datetime import datetime, time, timezone, timedelta
 from email.utils import format_datetime
 from pathlib import Path
@@ -71,10 +72,33 @@ def inline(text: str) -> str:
     return text
 
 
+def heading_slug(text: str) -> str:
+    """見出しテキストから、GitHub と同じ規則のアンカー id を作る。
+
+    小文字化し、文字・数字・結合文字・連結記号（_ など）と - と空白以外を
+    除き、空白を - に置き換える。本文中の `[見出し](#見出し)` という
+    目次リンクが、GitHub 上でもこのサイトでも同じ id に着地するための規則。
+    """
+    kept = []
+    for c in text.strip().lower():
+        cat = unicodedata.category(c)
+        if cat[0] in ("L", "M", "N") or cat == "Pc" or c in ("-", " "):
+            kept.append(c)
+    return "".join(kept).replace(" ", "-")
+
+
 def markdown_to_html(md: str) -> str:
     """Markdownの小さなサブセットを HTML に変換する。"""
     blocks = []
     lines = md.splitlines()
+    used_slugs: dict[str, int] = {}
+
+    def heading(tag: str, text: str) -> str:
+        base = heading_slug(text)
+        n = used_slugs.get(base, 0)
+        used_slugs[base] = n + 1
+        slug = base if n == 0 else f"{base}-{n}"
+        return f'<{tag} id="{html.escape(slug, quote=True)}">{inline(text)}</{tag}>'
     i = 0
     while i < len(lines):
         line = lines[i]
@@ -92,15 +116,15 @@ def markdown_to_html(md: str) -> str:
             blocks.append("<pre><code>" + html.escape("\n".join(code)) + "</code></pre>")
             continue
         if stripped.startswith("### "):
-            blocks.append(f"<h3>{inline(stripped[4:])}</h3>")
+            blocks.append(heading("h3", stripped[4:]))
             i += 1
             continue
         if stripped.startswith("## "):
-            blocks.append(f"<h2>{inline(stripped[3:])}</h2>")
+            blocks.append(heading("h2", stripped[3:]))
             i += 1
             continue
         if stripped.startswith("# "):
-            blocks.append(f"<h1>{inline(stripped[2:])}</h1>")
+            blocks.append(heading("h1", stripped[2:]))
             i += 1
             continue
         if stripped in ("---", "***"):
